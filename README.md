@@ -183,3 +183,18 @@ python -m unittest discover -s tests -v
 八卡权重常驻时，用 `hybridrsi.experiment.evaluate_replays(pairs, gates)` 检查交替回放。每对按基线、候选的顺序传入。报告写入从零开始的 `rep` 和实际运行顺序 `order`，偶数组先运行基线，奇数组先运行候选。每个 case 还要给出输入摘要 `input_digest`、计时范围 `timing_scope` 和已检查的 token 数 `checked_tokens`。至少三对，输入、输出、命中率和计时范围必须一致。
 
 结果 `screen_passed` 只反映当前进程中的重复波动，不能据此推断跨重启收益。该接口不写入冷启动晋级历史。完整例子见 [HybridInfer 的 DeepSeek 八卡验证器](https://github.com/HiC4Sh1e/HybridInfer/blob/main/hybridinfer/ds41_report.py)。
+
+
+### GLM-5.4 C1
+
+`hybridrsi.glm54.Epoch` uses the Mode A Board and a revisioned inbox. Each
+attempt has a separate directory. A controller may submit a validated
+multi-repository proposal but cannot use the DS41 inner-loop evaluator as a
+GLM correctness oracle. Cold arms use independently validated native and
+candidate streams with 16 x 1024 output IDs. Promotion requires three or more
+paired observations and an improvement above the calibrated A/A interval.
+Only the separate native comparison checks the final 50% TPOT goal and 10%
+TTFT guard. Hot switches and strategy changes have separate receipts.
+`glm54_policy_host.shadow` checks a proposed source policy in a separate
+process without device or promotion authority. Run the CPU suite with
+`python -m unittest discover -s tests -v`.

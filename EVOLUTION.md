@@ -74,3 +74,11 @@
 ### 范围
 
 一台主机内运行一个活跃引擎和一个候选或备用引擎。跨卡集体切换、共享设备页的跨代生命周期和生产级热重启仍由具体后端解决。新条目请保存日期、变更动机、影响范围、可复现实验和遗留限制，避免将设备模拟、样例计划或随机小模型提升写作生产实测。
+
+
+## GLM54 campaign
+
+Added a C1 stream contract, revisioned Mode A proposal adapter, paired
+noise calibration, native goal checks and isolated source-policy replay.
+Reject missing evidence, duplicate arms, mismatched devices and stale
+proposals. Promotion of a strategy never promotes an inference engine.
