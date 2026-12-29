@@ -6,6 +6,25 @@
 
 HybridRSI 是推理引擎的开发与实验框架。从一个可运行的最小引擎起步，用本地进程验证策略更新、状态迁移和回退，再通过配对实验选择下一轮基线。框架使用 Python 3.10+ 标准库，硬件与模型依赖由具体引擎提供。
 
+## 多仓优化与影子建议
+
+受信项目适配器可用 v2 变更集在隔离工作树中增删、修改多个文件，准备全部 Git 对象后最后更新主仓。验证失败会回滚已更新的子仓引用。旧的单文件记录仍可重放。分析建议只提供参考，真实配对与受保护的判决器独立决定是否晋级。详见 [运行指南](CAMPAIGNS.md)。
+
+## 持续优化与本机看板
+
+从已有的单实验事件文件开始。以下操作只用本机 CPU，归档默认只读。选机、模型与业务脚本由项目适配器提供。当前新模型自动接入能力标记为**未验证**。
+
+```sh
+python -m hybridrsi campaign import --history out/optimization_history.jsonl --dest out/review
+python -m hybridrsi campaign replay --run out/review --no-dispatch
+python -m hybridrsi dashboard export --run out/review --out out/history.html
+python -m hybridrsi dashboard serve --run out/review
+```
+
+服务绑定本机回环地址，默认分配空闲端口。输入文件持续追加时，可传 `--follow out/optimization_history.jsonl`。按输出地址打开页面。完整 HTML 含全部授权事件和两个视图，可以脱机查看。不要对外分发未经核验的运行数据。接入受信控制器与数据格式见 [运行指南](CAMPAIGNS.md)。
+
+在看板“实验总览”中，TPOT 横轴使用优化轮次。绿色表示接受，橙红色表示丢弃。蓝色实线表示 C0 初始值，紫色虚线表示原生基线。横轴省略数字，悬浮或聚焦圆点可查看轮次、TPOT、同组收益、相对两条参考线的差异和 TTFT。点击测量点或刻度可跳转至该轮的“方案与收益”，展开候选改动、对照耗时和判决依据。无有效计时的轮次只保留入口。
+
 ## 测试输出长度
 
 新测试的输出下限为每个请求 **1K（1024 个 token，含首 token）**。预热、参考、正式测量和精度探针采用相同约定。多批次按每个请求计算，原有 32K 等长输出保留。输出上限属于调用方的测试配置，在线请求仍可以更短。

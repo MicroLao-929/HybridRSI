@@ -8,6 +8,8 @@ dist/
 .pytest_cache/
 .coverage
 
+/out/
+*.sqlite3*
 /agentx.json
 /results/
 /v3.*

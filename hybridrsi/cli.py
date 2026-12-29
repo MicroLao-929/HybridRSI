@@ -39,6 +39,8 @@ def _doctor(probe):
 def _parser():
     parser = argparse.ArgumentParser(description="HybridRSI local engine development")
     sub = parser.add_subparsers(dest="action", required=True)
+    from .commands import parser as campaign_parser
+    campaign_parser(sub)
     sub.add_parser("agent", help="Mode A interactive experiment (agent --help)")
     p = sub.add_parser("init", help="create a new engine workspace")
     p.add_argument("path", type=Path)
@@ -86,6 +88,9 @@ def _parser():
 
 
 def _dispatch(args):
+    if args.action in ("campaign","dashboard","onboard"):
+        from .commands import run
+        return run(args)
     if args.action == "init":
         return {"root": str(create_workspace(args.path, args.engine))}
     if args.action == "smoke":
