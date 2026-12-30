@@ -113,23 +113,25 @@ class Series:
         self.groups = []
         self.folder.mkdir(parents=True, exist_ok=True)
 
-    def run(self, name, minutes, argv, *, keep, started, replay):
+    def run(self, name, minutes, argv, *, keep, started, replay, lane=None, on_running=None):
         label = self.label + "-" + name
         path = self.folder / (name + ".json")
         request = dict(contract=self.contract, label=label, minutes=minutes,
                        only=self.host, command=digest(argv), after=list(self.jobs))
+        if lane:request["lane"]=lane
         saved = get(path)
         if saved:
             require(saved["request"] == request, "changed segment")
-        rid = self.pool.ensure(label, minutes, argv, keep=keep, only=self.host)
+        rid = self.pool.ensure(label, minutes, argv, keep=keep, only=self.host, **({"lane":lane} if lane else {}))
         require(rid not in self.jobs, "duplicate segment")
         if saved:
             require(saved["reservation"] == rid, "segment receipt changed")
             job = self.pool.status(rid)
         else:
             started(rid)
-            job = self.pool.follow(rid)
+            job = self.pool.follow(rid, **({"on_running":on_running} if on_running else {}))
         host = job["assigned_host"]
+        if lane and lane["side"]==2:require(host!=lane["host"],"lane isolation lost")
         require(host and (not self.host or host == self.host), "segment moved to another host")
         require(job["id"] == rid and job["status"] == "done" and job["last_exit_code"] == 0
                 and job["task_key"] == get(self.pool.home / "intents" / (label+".json"))["submission"],

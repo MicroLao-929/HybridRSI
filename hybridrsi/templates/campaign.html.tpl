@@ -137,7 +137,7 @@ function pointForRound(row){
  const outcome=d.status==='deferred'?'deferred':d.promoted===true||d.status==='promoted'?'accepted':d.promoted===false||d.status==='rejected'?'discarded':'pending'
  const value=d.candidate_ms??d.comparison?.b?.tpot_ms
  const measured=d.performance_verified===true&&num(value)&&value>0
- const phase=d.comparison?.phase==='adaptive'?'分级判决':(d.comparison?.phase||d.phase)==='screen'?'初筛':measured?'正式确认':'未完成测量'
+ const phase=d.comparison?.phase==='quick_reject'?'4 条快筛淘汰':d.comparison?.phase==='adaptive'?'分级判决':(d.comparison?.phase||d.phase)==='screen'?'初筛':measured?'正式确认':'未完成测量'
  let reason=d.status==='rejected_static'?'未上板':d.status==='paused'?'已暂停':d.status==='running'?'测量中':'无有效计时'
  if(measured)reason=outcomes[outcome][0]
  return {n,outcome,value:measured?value:null,reason,phase}
@@ -375,7 +375,7 @@ function roundsView(rounds,state){
   if(d.hypothesis)det.append(el('p',d.hypothesis))
   if(d.files?.length)det.append(el('p','改动文件 · '+d.files.join('、')))
   if(d.comparison?.a&&d.comparison.b){
-   det.append(el('b',d.comparison.phase==='screen'?'同机初筛 · 现任 → 候选':'正式确认 · 现任均值 → 候选均值'))
+   det.append(el('b',d.comparison.phase==='quick_reject'?'4 条快筛 · 未做正式判决对照':d.comparison.phase==='screen'?'同机初筛 · 现任 → 候选':'正式确认 · 现任均值 → 候选均值'))
    for(let k of ['tpot_ms','ttft_ms']){
     let a=d.comparison.a[k],b=d.comparison.b[k]
     det.append(el('p',k.split('_')[0].toUpperCase()+'　'+fmt(a,3)+' → '+fmt(b,3)+' ms　收益 '+rate(range(a,b))))
@@ -449,8 +449,23 @@ function evolution(){
   for(const r of analysis)box.append(disclosure('第 '+(r.round_id||'—')+' 轮 · '+r.type,r.data))
   detail.append(box)
  }
+ const timings=data.rows.filter(r=>r.type==='validation_timing')
+ if(timings.length){
+  const box=block('验证阶段用时','每轮按实测请求汇总，机池排队与独立资格验证另计。激活包括冷启动或切换，首次请求包含组图。')
+  const mins=x=>num(x)?(x/60).toFixed(2)+' 分':'—'
+  for(const event of timings.slice(-12).reverse()){
+   const d=event.data
+   const summary=['第 '+event.round_id+' 轮',d.mode==='cold'?'冷启动':'常驻',
+       '独立精度 '+d.checks+' 次','复用 '+d.reuse_count+' 次',
+       '激活 '+mins(d.activation_seconds),'精度 '+mins(d.precision_seconds),
+       '准备与预热 '+mins(d.client_setup_seconds+d.warmup_seconds),
+       '计时 '+mins(d.measurement_seconds),'收尾 '+mins(d.cleanup_seconds)].join(' · ')
+   box.append(disclosure(summary,d))
+  }
+  detail.append(box)
+ }
  let timeline=block('版本与应用记录','区分源码、回放、判决、激活、实际执行和回退。缺少回执的动作不推定为已执行。')
- const types={strategy_source:'策略源码摘要',evolution_proposed:'提出修改',evolution_observed:'调度实测',evolution_evaluated:'对照评估',evolution_decided:'策略判决',evolution_activated:'确认激活',evolution_rolled_back:'已回退',policy_check:'兼容检查',policy_vote:'策略建议',policy_applied:'执行回执'}
+ const types={strategy_source:'策略源码摘要',evolution_proposed:'提出修改',evolution_observed:'调度实测',evolution_scheduled:'调度试行',evolution_repaired:'故障修复',framework_validation:'框架验收',evolution_evaluated:'对照评估',evolution_decided:'策略判决',evolution_activated:'确认激活',evolution_rolled_back:'已回退',policy_check:'兼容检查',policy_vote:'策略建议',policy_applied:'执行回执'}
  if(!history.length)timeline.append(el('p','仅有模型记录，尚未导入框架或策略证据。'))
  for(let r of history){
   const d=r.data,k=r.type

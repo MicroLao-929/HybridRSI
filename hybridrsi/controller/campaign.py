@@ -205,7 +205,7 @@ class CampaignLoop:
             remaining=self.pool.snapshot()["remaining"]
             n=self.state["round"]+1
             # Always recover the outstanding round before considering a new final lease.
-            started=hasattr(self,"home") and any((self.home/"intents").glob(f"*-e{n:05d}.json"))
+            started=hasattr(self,"home") and any((self.home/"intents").glob(f"*-e{n:05d}*.json"))
             if not started and (self.state.get("predicted_goal") or remaining<=self.reserve+60*self.config.get("screen_minutes",55)):
                 if self.state.get("final_head")!=self.state["best"]["pins"]["."] and self.final():return
                 if self.pool.snapshot()["remaining"]<=self.reserve+60*self.config.get("screen_minutes",55):
