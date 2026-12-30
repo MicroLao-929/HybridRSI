@@ -101,14 +101,14 @@ const $=id=>document.getElementById(id)
 const str=v=>typeof v==="string"?v.slice(0,1700):typeof v==="number"?String(v):'—'
 const num=v=>typeof v==='number'&&Number.isFinite(v)
 const fmt=(v,k=2)=>num(v)?v.toFixed(k):'—'
-const hours=s=>num(s)?fmt(s/3600)+' h':'—'
+const hours=s=>num(s)?(s<60?fmt(s,1)+' 秒':s<3600?fmt(s/60,1)+' 分钟':fmt(s/3600)+' 小时'):'—'
 const pct=x=>num(x)?fmt(x*100,1)+'%':'—'
 const date=v=>typeof v==='string'&&!Number.isNaN(Date.parse(v))?new Date(v).toLocaleString('zh-CN',{hour12:false}):'—'
 function el(tag,t,cls){let x=document.createElement(tag);if(t!=null)x.textContent=str(t);if(cls)x.className=cls;return x}
 function add(x,...ys){x.append(...ys);return x}
 function row(a,b){return add(el('div',null,'flex'),el('span',a,'hint'),el('b',b,'rowdata'))}
 function bar(w,c){let p=el('div',null,'line'),s=el('span');s.style.width=Math.max(0,Math.min(100,w||0))+'%';s.style.background=c;return add(p,s)}
-const labels=new Map(Object.entries({deferred:'保留复评',ttft_rejected:'TTFT 未通过',provisional:'待资格',rejected_static:'静态审查拒绝',rejected:'未通过',running:'当时进行中',queued:'排队',cancelled:'已取消',promoted:'已晋级',paused:'已暂停',measuring:'测量中',blocked:'待核对',done:'已完成',failed:'失败',ready:'就绪',reached:'已达标'}))
+const labels=new Map(Object.entries({deferred:'保留复评',ttft_rejected:'TTFT 未通过',provisional:'待资格',rejected_static:'静态审查拒绝',rejected:'未通过',running:'运行中',queued:'排队',cancelled:'已取消',promoted:'已晋级',paused:'已暂停',measuring:'测量中',blocked:'待核对',done:'已完成',failed:'失败',ready:'就绪',reached:'已达标'}))
 const status=k=>labels.get(k)||str(k)
 const topics=new Map(Object.entries({checkpoint_asset:'检查点制品',request:'请求',rank_audit:'逐卡审计',code_commit:'代码提交',activation_anomaly:'激活异常',hot_event:'热切换事件',lease_attempt:'租约尝试',reservation:'资源预约',controller_event:'控制器事件',arm:'测量单元',engineering_note:'工程记录',benchmark:'性能测量',reference_case:'精度参考',component_check:'组件核对',trial_group:'实验组',agent_usage:'Agent 用量',snapshot:'快照',strategy_source:'策略源码',recorded_report:'存档报告',activation_diagnostic:'激活诊断',baseline_comparison:'基准对照',checkpoint:'检查点',proposal:'外环提案',implementation:'内环实现',experiment_summary:'轮次总结',policy_check:'策略检查',candidate:'候选版本',board_event:'状态板事件',stage_intent:'准备意图',staged:'已准备',decision:'判决',lesson:'优化经验'}))
 let counts={}
@@ -287,7 +287,7 @@ function review(rec,i){
  det.append(el('p',date(rec.at)+'　｜　尝试 '+str(d.attempt_count)+' 次　｜　机时 '+hours(d.lease_seconds),'sub'))
  if(Array.isArray(d.issue_codes))for(let tag of d.issue_codes)det.append(el('span',tag,'chip'))
  if(num(d.threshold_bp)){
-  det.append(row('收益门槛',rate(d.threshold_bp/10000)),row('执行与风险',str(d.mode)+' · '+str(d.risk)))
+  det.append(row('收益门槛',rate(d.threshold_bp/10000)),row('执行与风险',(scopeLabels.get(d.mode)||'待核对')+' · '+(scopeLabels.get(d.risk)||'风险待核对')))
   if(Array.isArray(d.gains))det.append(row('各对收益',d.gains.map(rate).join(' / ')))
   if(num(d.baseline))det.append(row('原生 TTFT 上限',fmt(d.baseline*1.1,2)+' ms'))
   if(d.direction_warning)det.append(el('p','配对方向不一致，保留全部样本供复核。','hint'))
@@ -344,12 +344,59 @@ function tile(title,number,note){
 function disclosure(title,obj){
  return add(el('details',null,'detail'),el('summary',title),el('pre',JSON.stringify(obj,null,2)))
 }
+// Human-authored descriptions are separate events. Never overwrite scores or receipts.
+const scopeLabels=new Map(Object.entries({
+ target:'主模型',draft:'草稿模型',host:'主机端',prefill:'预填充',sampling:'采样',
+ communication:'通信',operator:'设备算子',runtime:'运行时',fusion:'算子融合',
+ cold:'冷启动',resident:'常驻',low:'低风险',medium:'中风险',high:'高风险'
+}))
+function chineseText(v){
+ return typeof v==='string'&&/[\u3400-\u9fff]/u.test(v)?v:''
+}
+function benefitCopy(record,translations){
+ const d=record.data
+ const match=translations.find(t=>
+  (record.digest&&t.source_digest===record.digest)||
+  (d.proposal_id&&t.proposal_id===d.proposal_id)||
+  (d.commit&&t.commit===d.commit)||
+  (d.actual_change&&t.why===d.actual_change&&!d.actual_change.startsWith('ref-')))||{}
+ const words=(key)=>chineseText(match[key])||chineseText(d[key])
+ const reason={
+  rejected_static:'静态审查未通过，未进入实机测试。',
+  deferred:'本轮未达到接纳条件，已保留供后续复评。',
+  ttft_rejected:'首字延迟超过允许上限，未予接纳。',
+  rejected:d.comparison?.phase==='quick_reject'?'短、长两组均出现明显退化，快筛提前结束。':
+           num(d.gain)&&d.gain<=0?'同机对照未取得正收益，保留当前版本。':'本轮未通过验收。',
+  provisional:'性能对照已通过，等待资格验收。',promoted:'性能和资格验收均通过，已更新当前最佳版本。',
+  running:'正在验证，完成判决后更新收益。',paused:'本轮已暂停，未形成最终判决。'
+ }
+ const file=typeof d.file==='string'&&!d.file.startsWith('ref-')?d.file:''
+ const scope=scopeLabels.get(d.scope)||scopeLabels.get(match.scope)||chineseText(d.scope)||
+             (file.startsWith('ops/')?'设备算子':file.startsWith('mk/')?'主模型':'推理链路')
+ return {...record,data:{...d,file,scope,
+  caption:chineseText(match.explanation)||scope+'优化',
+  actual_change:words('actual_change')||words('hypothesis')||
+                (file?'调整'+scope+'实现，原始变更见关联事件。':'本轮未记录改动详情。'),
+  hypothesis:words('hypothesis'),
+  decision_reason:words('decision_reason')||reason[d.status]||(d.promoted?reason.promoted:''),
+  lesson:words('lesson')}}
+}
+function benefitGain(value){
+ return !num(value)?'暂无有效计时':value===0?'TPOT 持平':
+        '每词元耗时（TPOT）'+(value>0?'降低 ':'增加 ')+rate(Math.abs(value)).replace(/^\+/,'')
+}
 function roundsView(rounds,state){
+ const translations=select('proposal_zh').map(row=>row.data).reverse()
+ const pending=select('proposal_active').filter(r=>r.round_id&&
+    !rounds.some(x=>Number(x.round_id)===Number(r.round_id)))
+ const display=new Map([...rounds,...pending].map(r=>[Number(r.round_id),benefitCopy(r,translations)]))
+ rounds=[...display.values()].sort((a,b)=>Number(a.round_id)-Number(b.round_id))
+
  const wins=rounds.filter(r=>r.data.promoted===true&&r.data.performance_verified===true)
- let last=[...rounds].reverse().find(r=>r.data.comparison?.phase==='screen')
+ let last=[...rounds].reverse().find(r=>r.data.performance_verified&&num(r.data.gain))
  let cards=add(el('div',null,'measure'),
   tile('正式晋级',wins.length+' 项','以已核验且已提交的判决为准'),
-  tile('最近的同机初筛',last?rate(last.data.gain):'暂无对照',last?'第 '+Number(last.round_id)+' 轮，单组筛选':'仅显示有证据的筛选'),
+  tile('最近一次有效收益',last?rate(last.data.gain):'暂无对照',last?'第 '+Number(last.round_id)+' 轮 · '+(last.data.comparison?.phase==='screen'?'同机初筛':'同机对照'):'等待有效计时'),
   tile('当前最佳版本',short(state.best_version),'完整版本可在证据明细核对'))
  $('benefitsMeta').replaceChildren(cards)
  let panel=block('每轮改了什么，带来多少收益','收益 = 1 − 候选耗时 / 同组对照耗时。负值表示变慢。不同轮次的百分比不能相加。')
@@ -368,22 +415,27 @@ function roundsView(rounds,state){
   const n=Number(r.round_id)
   x.id='proposal-'+n;x.tabIndex=-1;x.setAttribute('aria-label','第 '+n+' 轮优化方案')
   if(n===selectedRound)x.classList.add('selected')
-  add(who,el('strong',d.file||'没有代码变更'),el('small',short(d.commit),'mono'),el('small',d.scope||''))
-  add(mid,el('p',d.actual_change||d.hypothesis||'未记录实现描述'),el('small','尝试 '+str(d.attempt_count)+' 次　·　'+hours(d.lease_seconds)))
-  add(tag,el('span',status(d.status),'badge '+(d.promoted?'':'warn')),el('strong',num(score)?'TPOT 收益 '+rate(score):'无有效计时',score<0?'loss':''),el('small',d.promoted?'已晋级':d.comparison?.phase==='screen'?'仅初筛':''))
+  add(who,el('strong',d.caption),el('small',d.scope),el('small',short(d.commit),'mono'))
+  if(d.file){
+   const basename=d.file.split('/').pop()
+   who.append(el('small',basename.length>38?'…'+basename.slice(-32):basename,'mono'))
+  }
+  add(mid,el('p',d.actual_change||d.hypothesis||'未记录实现描述'),el('small','尝试 '+str(d.attempt_count)+' 次'+(num(d.lease_seconds)?'　·　占机 '+hours(d.lease_seconds):'')))
+  add(tag,el('span',d.status==='running'?(live?'验证中':'报告时验证中'):d.status==='paused'?'当时已暂停':status(d.status),'badge '+(d.promoted?'':'warn')),el('strong',d.status==='running'?'等待判决':d.comparison?.phase==='quick_reject'?'快筛淘汰':benefitGain(score),score<0?'loss':''),el('small',d.promoted?'已晋级':d.comparison?.phase==='screen'?'仅初筛':''))
   let det=el('details',null,'why');det.append(el('summary','假设、判决和证据'))
-  if(d.hypothesis)det.append(el('p',d.hypothesis))
-  if(d.files?.length)det.append(el('p','改动文件 · '+d.files.join('、')))
+  if(d.hypothesis)det.append(add(el('p'),el('b','优化动机　'),document.createTextNode(d.hypothesis)))
+  const files=[...new Set([d.file,...(d.files||[])].filter(name=>typeof name==='string'&&name&&!name.startsWith('ref-')))]
+  if(files.length)det.append(el('p','改动文件 · '+files.join('、')))
   if(d.comparison?.a&&d.comparison.b){
-   det.append(el('b',d.comparison.phase==='quick_reject'?'4 条快筛 · 未做正式判决对照':d.comparison.phase==='screen'?'同机初筛 · 现任 → 候选':'正式确认 · 现任均值 → 候选均值'))
+   det.append(el('b',d.comparison.phase==='quick_reject'?'4 条快筛 · 未做正式判决对照':d.comparison.phase==='screen'?'同机初筛 · 现任 → 候选':d.comparison.phase==='adaptive'?'同机配对 · 现任均值 → 候选均值':'正式确认 · 现任均值 → 候选均值'))
    for(let k of ['tpot_ms','ttft_ms']){
     let a=d.comparison.a[k],b=d.comparison.b[k]
-    det.append(el('p',k.split('_')[0].toUpperCase()+'　'+fmt(a,3)+' → '+fmt(b,3)+' ms　收益 '+rate(range(a,b))))
+    det.append(el('p',(k==='tpot_ms'?'每词元耗时（TPOT）':'首字延迟（TTFT）')+'　'+fmt(a,3)+' → '+fmt(b,3)+' 毫秒　收益 '+rate(range(a,b))))
    }
    det.open=true
   }
-  if(d.decision_reason)det.append(el('p',d.decision_reason))
-  if(d.lesson)det.append(el('p',d.lesson))
+  if(d.decision_reason)det.append(add(el('p'),el('b','判决依据　'),document.createTextNode(d.decision_reason)))
+  if(d.lesson)det.append(add(el('p'),el('b','复盘　'),document.createTextNode(d.lesson)))
   let more=el('button','查看关联事件','evtbtn')
   more.onclick=()=>{filterType='';$('find').value='"round_id":"'+r.round_id+'"';page=0;activate('evidence');listRows()}
   if(n===selectedRound)det.open=true
@@ -394,7 +446,7 @@ function roundsView(rounds,state){
    if(tick){tick.focus({preventScroll:true});tick.scrollIntoView({block:'center',inline:'nearest'})}
   }
   det.append(more,back)
-  list.append(add(x,el('span','第'+n+'轮','rank'),who,mid,tag,det))
+  list.prepend(add(x,el('span','第'+n+'轮','rank'),who,mid,tag,det))
  })
  if(!rounds.length)list.append(el('p','暂无轮次摘要'))
  $('benefitsList').replaceChildren(panel)
@@ -580,11 +632,13 @@ function render(){
   const q=last.data
   const slots=new Map(select('request_completed').filter(x=>['arm','lease','attempt','submission_id','phase','generation','stage'].every(k=>x.data[k]===q[k])).map(x=>[x.data.slot,x.data.success]))
   const success=[...slots.values()].filter(Boolean).length
-  $('requests').replaceChildren(el('b','最近进度 · '+(q.phase==='precision'?'精度':'正式测速')),el('span','第 '+q.arm+' 组 · '+q.role),bar(100*success/q.total,'#006b57'),el('b',success+' / '+q.total+' 条'),el('small','失败 '+(slots.size-success)+' · '+date(last.at)))
+  $('requests').replaceChildren(el('b','最近进度 · '+(q.phase==='precision'?'精度验证':q.total===4?'性能快筛':'正式测速')),el('span','第 '+q.arm+' 组 · '+({stream:'流式推理',native:'原生基线',candidate:'候选版本',incumbent:'当前版本',target:'主模型'}[q.role]||'推理服务')),bar(100*success/q.total,'#006b57'),el('b',success+' / '+q.total+' 条'),el('small','失败 '+(slots.size-success)+' · '+date(last.at)))
  }
  roundsView(sorted,state);evolution();listRows()
 }
 render()
+if(location.hash==='#benefits'||new URLSearchParams(location.search).get('view')==='benefits')activate('benefits')
+window.addEventListener('hashchange',()=>{if(location.hash==='#benefits')activate('benefits')})
 
 __LIVE__
 </script></body></html>
