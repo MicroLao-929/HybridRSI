@@ -450,18 +450,29 @@ function evolution(){
   detail.append(box)
  }
  let timeline=block('版本与应用记录','区分源码、回放、判决、激活、实际执行和回退。缺少回执的动作不推定为已执行。')
- const types={strategy_source:'策略源码摘要',evolution_proposed:'提出修改',evolution_evaluated:'对照评估',evolution_decided:'策略判决',evolution_activated:'确认激活',evolution_rolled_back:'已回退',policy_check:'兼容检查',policy_vote:'策略建议',policy_applied:'执行回执'}
+ const types={strategy_source:'策略源码摘要',evolution_proposed:'提出修改',evolution_observed:'调度实测',evolution_evaluated:'对照评估',evolution_decided:'策略判决',evolution_activated:'确认激活',evolution_rolled_back:'已回退',policy_check:'兼容检查',policy_vote:'策略建议',policy_applied:'执行回执'}
  if(!history.length)timeline.append(el('p','仅有模型记录，尚未导入框架或策略证据。'))
  for(let r of history){
   const d=r.data,k=r.type
   let left=el('div'),right=el('div'),summary=types[k]||k
   add(left,el('b',summary),el('small',r.round_id?'第 '+r.round_id+' 轮':'事件 #'+r.seq))
   let ver=d.active_version||d.version||d.candidate_version||d.source_sha256||d.vote?.sha
-  let name=d.component==='switch_policy'?'热更新策略':(d.component||'策略')
+  let name=d.component==='switch_policy'?'热更新策略':d.component==='validation_scheduler'?'验证调度':(d.component||'策略')
   if(d.parent_version&&d.candidate_version) name+='　'+short(d.parent_version)+' → '+short(d.candidate_version)
-  else name+='　'+short(ver)
+  else if(ver)name+='　'+short(ver)
   right.append(el('strong',name,'mono'))
   if(d.hypothesis)right.append(el('p',d.hypothesis))
+  if(d.component==='validation_scheduler'){
+   if(d.why)right.append(el('p',d.why))
+   if(d.actual_change)right.append(el('p',d.actual_change))
+   if(d.validation)right.append(el('p',d.validation))
+   if(k==='evolution_observed'){
+    const mins=s=>num(s)?(s/60).toFixed(1)+' 分钟':'待核对'
+    right.append(el('p',[d.allocation==='whole'?'整组':'同机分段',d.phase,
+      '申报 '+d.requested_minutes+' 分钟','等待 '+mins(d.queue_seconds),
+      '占机 '+mins(d.charged_seconds),'总耗时 '+mins(d.wall_seconds)].join(' · ')))
+   }
+  }
   if(k==='policy_vote'||k==='policy_applied'||k==='policy_check'){
    const rec=d.recommended||d.vote?.actions||[]
    right.append(el('p','建议 '+(Array.isArray(rec)?rec.join('、'):str(rec))+'　实际执行 '+(d.executed||'未证实')))

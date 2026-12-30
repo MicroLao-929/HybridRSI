@@ -22,16 +22,16 @@ class Dispatch:
     lifecycle=None
     allow_replacement=False
 
-    def ensure(self,label,minutes,argv,keep=0):
+    def ensure(self,label,minutes,argv,keep=0,*,only=None):
         if self.lifecycle:
             self.lifecycle.guard()
         if not re.fullmatch("[a-z0-9-]{1,72}",label) or not 0<minutes<=1440:
             raise ValueError("invalid reservation")
         self.validate_command(argv)
         with exclusive(self.home/"submission.lock"):
-            return self._reserve(label,minutes,argv,keep)
+            return self._reserve(label,minutes,argv,keep,only)
 
-    def _reserve(self,label,minutes,argv,keep):
+    def _reserve(self,label,minutes,argv,keep,only=None):
         if (self.home/"migration-fence.json").exists():
             raise Blocked("activity retired during policy migration")
         state=self.snapshot()
@@ -39,6 +39,10 @@ class Dispatch:
         path=self.home/"intents"/(label+".json")
         prior=get(path)
         request=dict(key=key,minutes=minutes,argv=argv)
+        if only is not None:
+            if not isinstance(only,str) or not only.strip():
+                raise Blocked("missing host binding")
+            request["only"]=only
         if prior and prior["request"]!=request:
             raise Blocked("immutable task key reused")
         generation=prior.get("generation",1) if prior else 1
@@ -135,7 +139,7 @@ class Dispatch:
             stage,default="prepare",15
         return stage,seconds(self.cfg,stage+"_interval",self.cfg.get("receipt_interval",default))
 
-    def follow(self,rid):
+    def follow(self,rid,*,on_wait=None):
         while True:
             b=self.snapshot()
             job=next((j for j in b["jobs"] if j["id"]==rid),None)
@@ -166,6 +170,10 @@ class Dispatch:
                 return job
             if b["remaining"]<=90 or (self.home/"stop").exists():
                 self.cancel(rid)
+            if (on_wait and job["status"]=="queued" and job.get("attempts")==0
+                    and b["remaining"]>90 and not (self.home/"stop").exists()
+                    and on_wait(job)):
+                return None  # confirmed atomic withdrawal before first admission
             phase,delay=self.interval(job)
             if b["remaining"]<=90 or (self.home/"stop").exists():
                 time.sleep(1)

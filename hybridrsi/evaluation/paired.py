@@ -15,11 +15,33 @@ def digest(data):
                                      allow_nan=False).encode()).hexdigest()
 
 
-def pairs_ok(pairs,roles):
+def verify_pairs(rows, parts):
+    """Segmented comparisons still require one uninterrupted lease per pair."""
+    require(len(rows) == 2 * len(parts) and parts, "wrong comparison count")
+    require(len({(r["host"], r["dataset"]) for r in rows}) == 1 and
+            len({p["environment"] for p in parts}) == 1 and parts[0]["environment"],
+            "inconsistent segmented environment")
+    require(len({p["reservation"] for p in parts}) == len(parts) and
+            len({p["request"]["contract"] for p in parts}) == 1,
+            "reused segment or different contracts")
+    for i, part in enumerate(parts):
+        pair = rows[2*i:2*i+2]
+        require(all(r["lease"] == part["lease"] and r["host"] == part["host"]
+                    and r["verified"] is True for r in pair)
+                and part["lease"].split(":")[0] == part["reservation"]
+                and digest(pair) == part["samples"], "unsealed comparison pair")
+
+
+def pairs_ok(pairs,roles,*,parts=None):
     require(len(pairs)>=3,"need three independent pairs")
     rows=[a for pair in pairs for a in pair]
-    require(len({(x['host'],x['lease'],x['dataset']) for x in rows})==1,
-            "cannot pool fragments from different hosts, leases or datasets")
+    if parts is None:
+        require(len({(x['host'],x['lease'],x['dataset']) for x in rows})==1,
+                "cannot pool fragments from different hosts, leases or datasets")
+    else:
+        ordered = [sorted(pair,key=lambda row:row["sequence"]) for pair in pairs]
+        require(all([r["sequence"] for r in pair] == [1,2] for pair in ordered),"invalid arm order")
+        verify_pairs([r for pair in ordered for r in pair], parts)
     require(len({r["arm"] for r in rows})==2*len(pairs),"reused arm")
     for i,role in enumerate(roles):
         require(len({x[i]["fingerprint"] for x in pairs})==1 and
@@ -35,10 +57,10 @@ def noise_bound(pairs):
     return max(abs(1-b["tpot_ms"]/a["tpot_ms"]) for a,b in pairs)
 
 
-def decide(pairs,native,noise,final=False,*,ttft_limit=1.10,goal_ratio=.5):
+def decide(pairs,native,noise,final=False,*,ttft_limit=1.10,goal_ratio=.5,parts=None):
     """No one pair, partial replay or optimization policy can claim the target."""
     roles=["native" if final else "incumbent","candidate"]
-    pairs_ok(pairs,roles)
+    pairs_ok(pairs,roles,parts=parts)
     require(native["role"]=="native" and native["verified"] is True and
             native["dataset"]==pairs[0][0]["dataset"] and native["host"]==pairs[0][0]["host"],
             "missing same-host TTFT anchor")

@@ -36,7 +36,7 @@ def _ratio(arms):
     return 1-sum(b)/sum(a)
 
 
-def judge(rows, contract, *, diagnostic=False):
+def judge(rows, contract, *, diagnostic=False, parts=None):
     """Each pair is immutable. No rounding, holdout reuse or favorable subsampling."""
     require(contract["version"]==VERSION and contract["threshold_bp"] in (50,100),"bad policy")
     line=Fraction(contract["threshold_bp"],10000)
@@ -46,6 +46,11 @@ def judge(rows, contract, *, diagnostic=False):
     common=None
     action="repeat"
     require(len(rows) in (2,4,6),"incomplete pair")
+    if parts is not None:
+        from .paired import verify_pairs
+        verify_pairs(rows, parts)
+        require(all(p["request"]["contract"] == rows[0]["contract_id"] for p in parts),
+                "unexpected comparison contract")
     for index in range(len(rows)//2):
         require(action in ACTIVE or (diagnostic and len(rows)<=4),"unexpected extra pair")
         pair=rows[2*index:2*index+2]
@@ -56,7 +61,8 @@ def judge(rows, contract, *, diagnostic=False):
                     row["measurement_id"] and row["measurement_id"] not in seen,"duplicate measurement")
             seen.update((row["arm_id"],row["measurement_id"]))
             require(0<row["ttft_ms"]<float("inf") and 0<row["tpot_ms"]<float("inf"),"invalid latency")
-            key=tuple(row[k] for k in ("host","lease","dataset","mode","contract_id"))
+            key=(row["host"], row["lease"] if parts is None else parts[0]["environment"],
+                 row["dataset"],row["mode"],row["contract_id"])
             common=common or key
             require(all(key) and key==common,"incomparable observations")
             signature=(row["fingerprint"],row["plan"],row["build"]["manifest"])

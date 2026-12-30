@@ -43,7 +43,7 @@ time_basis backend command action effective_at round source_digest activation_ve
 intro accepted_requests total_requests active rollback_of digest source_sha
 misses deferred_count threshold_bp gains risk checks reused revisit candidate_count untested
 direction_warning qualified activation rollback members shared_seconds sampled_seconds
-proposal_id evolution_id validation_status contract_sha metric_scope request_count
+proposal_id evolution_id validation_status contract_sha metric_scope request_count segment_count allocation queue_seconds wall_seconds
 """.split())
 CLASSIFIED={"host","assigned_host","lease_id","reservation_id","id","current","lease",
             "submission_id","experiment_id","command","artifact","evidence_refs","note","historical_note"}
