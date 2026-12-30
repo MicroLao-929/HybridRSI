@@ -219,3 +219,7 @@ TTFT guard. Hot switches and strategy changes have separate receipts.
 `glm54_policy_host.shadow` checks a proposed source policy in a separate
 process without device or promotion authority. Run the CPU suite with
 `python -m unittest discover -s tests -v`.
+
+## 分级搜索验收
+
+`hybridrsi.evaluation.adaptive` 提供与旧终验隔离的配对判决、阶段切换、候选保留与去重。项目适配器显式选择 `adaptive-v1` 后生效。旧版活动仍依据原合同执行。参见 [验收与恢复](CAMPAIGNS.md)。

@@ -41,6 +41,8 @@ new_version control_version best_after best_before ratio candidate_ms screen_gai
 arm total success slot generation experiment_id submission_id lease progress_unavailable
 time_basis backend command action effective_at round source_digest activation_verified
 intro accepted_requests total_requests active rollback_of digest source_sha
+misses deferred_count threshold_bp gains risk checks reused revisit candidate_count untested
+direction_warning qualified activation rollback members shared_seconds sampled_seconds
 proposal_id evolution_id validation_status contract_sha metric_scope request_count
 """.split())
 CLASSIFIED={"host","assigned_host","lease_id","reservation_id","id","current","lease",

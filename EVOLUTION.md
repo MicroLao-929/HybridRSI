@@ -106,3 +106,7 @@ Added a C1 stream contract, revisioned Mode A proposal adapter, paired
 noise calibration, native goal checks and isolated source-policy replay.
 Reject missing evidence, duplicate arms, mismatched devices and stale
 proposals. Promotion of a strategy never promotes an inference engine.
+
+## 2026-12-30 · 分级判决与保留池
+
+搜索允许首对早停和最多三对的封闭判决，每次独立测量绑定角色、执行编号、时间区间与原始记录。保留项在图中单独标记。第五项有效未晋级后才切换门槛，控制器恢复不能重新计算历史门槛。旧终验仍保留原生独立三对。

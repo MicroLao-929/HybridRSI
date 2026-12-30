@@ -7,6 +7,13 @@ from ..evaluation.paired import PairedDecision, pairs_ok, require
 
 def round_measurement(verdict, sample=None):
     """Prefer the final decision's B arms. Never average across rounds or phases."""
+    if verdict.get("contract")=="adaptive-v1":
+        from ..evaluation.adaptive import judge
+        require(sample is not None,"missing arm evidence")
+        d=judge(sample["rows"],sample["policy"])
+        require(d["gain"]==verdict["gain"] and d["pairs"]==verdict["pairs"],"changed adaptive result")
+        return dict(comparison=dict(phase="adaptive",pairs=d["pairs"],a=d["a"],b=d["b"]),
+                    candidate_ms=d["b"]["tpot_ms"],performance_verified=True,gain=d["gain"])
     confirmed = "gain" in verdict
     gain = verdict.get("gain" if confirmed else "screen_gain")
     if gain is None or not math.isfinite(gain):

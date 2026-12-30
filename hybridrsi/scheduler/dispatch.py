@@ -32,6 +32,8 @@ class Dispatch:
             return self._reserve(label,minutes,argv,keep)
 
     def _reserve(self,label,minutes,argv,keep):
+        if (self.home/"migration-fence.json").exists():
+            raise Blocked("activity retired during policy migration")
         state=self.snapshot()
         key=self.prefix+label
         path=self.home/"intents"/(label+".json")

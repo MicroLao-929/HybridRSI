@@ -28,6 +28,8 @@ class CampaignLoop:
             initial="paused" if (self.home/"pause").exists() or self.state["stage"]=="paused" else "running"
             control=Lifecycle(self.home,self.config["campaign"],initial=initial)
             self.lifecycle=self.pool.lifecycle=control
+            if (self.home/"migration-fence.json").exists():
+                raise Blocked("old activity fenced by verified migration")
             if self.state["stage"] in TERMINAL or (self.home/"stop").exists():
                 raise Blocked("terminal campaign")
             try:
