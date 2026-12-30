@@ -10,7 +10,14 @@ def round_measurement(verdict, sample=None):
     if verdict.get("contract")=="adaptive-v1":
         from ..evaluation.adaptive import judge
         require(sample is not None,"missing arm evidence")
-        d=judge(sample["rows"],sample["policy"])
+        if verdict.get("scope")=="screen":
+            from ..evaluation.adaptive import screen
+            d=screen(sample["rows"],sample["policy"],verdict["rejection_bp"])
+            require(d["action"]=="rejected" and not verdict.get("promote") and
+                    d["gain"]==verdict["gain"],"screen cannot be promoted")
+            return dict(comparison=dict(phase="quick_reject",a=d["a"],b=d["b"],pairs=1),
+                        candidate_ms=d["b"]["tpot_ms"],performance_verified=False,gain=d["gain"])
+        d=judge(sample["rows"],sample["policy"],parts=sample.get("parts"))
         require(d["gain"]==verdict["gain"] and d["pairs"]==verdict["pairs"],"changed adaptive result")
         return dict(comparison=dict(phase="adaptive",pairs=d["pairs"],a=d["a"],b=d["b"]),
                     candidate_ms=d["b"]["tpot_ms"],performance_verified=True,gain=d["gain"])

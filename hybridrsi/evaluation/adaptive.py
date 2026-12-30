@@ -39,6 +39,9 @@ def _ratio(arms):
 def judge(rows, contract, *, diagnostic=False, parts=None):
     """Each pair is immutable. No rounding, holdout reuse or favorable subsampling."""
     require(contract["version"]==VERSION and contract["threshold_bp"] in (50,100),"bad policy")
+    if any(x.get("cases") for x in rows):
+        require(diagnostic and len(rows)==2 and rows[0].get("cases")==rows[1].get("cases")
+                and len(set(rows[0]["cases"]))==4,"subset cannot enter formal comparison")
     line=Fraction(contract["threshold_bp"],10000)
     gains=[]
     seen=set()
@@ -124,3 +127,16 @@ def deferred_groups(items, used, parent):
 def workload(pairs, resident=True):
     require(pairs in (1,2,3),"pair count")
     return 34*pairs + (16 if resident else 32*pairs)
+
+
+def screen(rows, contract, rejection_bp):
+    """A calibrated small sample can only reject. Never make a positive verdict here."""
+    require(len(rows)==2 and all(x.get("cases") for x in rows),"missing screen identity")
+    require(type(rejection_bp) is int and rejection_bp>=0,"invalid screen guard")
+    result=judge(rows,contract,diagnostic=True)
+    a,b=rows
+    require(all(0<x[k]<float("inf") for x in rows for k in ("short_ms","long_ms")),"invalid strata")
+    gains=[1-b[k]/a[k] for k in ("short_ms","long_ms")]
+    reject=rejection_bp>0 and max(gains+[result["gain"]]) < -rejection_bp/10000
+    return dict(result,action="rejected" if reject else "full",strata=gains,
+                scope="screen",rejection_bp=rejection_bp)
