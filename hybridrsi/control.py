@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from .experiment import _write
+from .store import atomic as _write, retry_io
 from .outer import LAYERS, Plan
 
 FINAL = {"finished", "stopped", "failed", "expired"}
@@ -15,7 +15,7 @@ BOARD = "shared_board.json"
 
 
 def read(path):
-    return json.loads(path.read_text(encoding="utf8"))
+    return json.loads(retry_io(path.read_text,encoding="utf8"))
 
 
 def status(root):
@@ -137,7 +137,7 @@ class Board:
     def finish(self, stage="finished", **changes):
         self.update(stage, **changes)
         for path in self.root.glob("inbox/*.json"):
-            path.rename(path.with_suffix(".expired"))
+            retry_io(path.rename,path.with_suffix(".expired"))
 
     def decision(self, accepted, head, result):
         streak = 0 if accepted else self.state["rejected"] + 1
@@ -199,11 +199,11 @@ class Board:
                                 raise ValueError("duplicate source")
                         elif c["candidate"] not in options:
                             raise ValueError("invalid candidate")
-                    path.rename(path.with_suffix(".received"))
+                    retry_io(path.rename,path.with_suffix(".received"))
                     self.update("dispatch", request=c)
                     return c
                 except (KeyError, ValueError, TypeError, AttributeError) as exc:
-                    path.rename(path.with_suffix(".rejected"))
+                    retry_io(path.rename,path.with_suffix(".rejected"))
                     self.update(
                         "waiting",
                         revision=self.state["revision"] + 1,

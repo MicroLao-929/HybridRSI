@@ -67,6 +67,8 @@ class Journal:
                 source text primary key, identity text, cursor integer, prefix text);
               create table if not exists commands(
                 id text primary key, action text, revision integer, status text, result text);
+              create table if not exists controller_wakeup(
+                id integer primary key check(id=1), port integer);
               create table if not exists control(
                 id integer primary key check(id=1), revision integer, state text);
             """)

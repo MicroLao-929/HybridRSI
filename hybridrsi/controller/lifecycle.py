@@ -57,6 +57,12 @@ class Lifecycle:
         return dict(id=cid,action=r["action"],status=r["status"],result=json.loads(r["result"]))
 
     def request(self,action,*,command_id,revision,generation):
+        from .runtime import notify
+        receipt=self._request(action,command_id=command_id,revision=revision,generation=generation)
+        notify(self)
+        return receipt
+
+    def _request(self,action,*,command_id,revision,generation):
         if action not in ACTIONS or not re.fullmatch("[a-zA-Z0-9_-]{1,80}",command_id):
             raise ValueError("invalid control request")
         with self.journal.connect(write=True) as db:

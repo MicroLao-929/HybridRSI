@@ -9,18 +9,47 @@ class Exhausted(RuntimeError):
     pass
 
 
+def contention(exc):
+    return (getattr(exc,"winerror",None) in (5,32,33) or
+            (os.name=="nt" and isinstance(exc,PermissionError)
+             and getattr(exc,"winerror",None) is None and exc.errno==13))
+
+
+def retry_io(fn,*args,**kwargs):
+    # Windows readers may briefly hold the destination without FILE_SHARE_DELETE.
+    # Retry the already-synced file. Never unlink or truncate the last good snapshot.
+    for attempt in range(16):
+        try:
+            return fn(*args,**kwargs)
+        except OSError as exc:
+            if not contention(exc) or attempt == 15:
+                raise
+            time.sleep(min(0.01 * 2**attempt, 0.5))
+
+
 def atomic(path,data):
     path=Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.NamedTemporaryFile('w',delete=False,dir=path.parent,encoding='utf8') as f:
-        json.dump(data,f,ensure_ascii=False,allow_nan=False,indent=2)
-        f.flush()
-        os.fsync(f.fileno())
-    Path(f.name).replace(path)
+    pending=None
+    try:
+        with tempfile.NamedTemporaryFile('w',delete=False,dir=path.parent,encoding='utf8') as f:
+            pending=Path(f.name)
+            json.dump(data,f,ensure_ascii=False,allow_nan=False,indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        retry_io(pending.replace, path)
+        pending=None
+    finally:
+        if pending is not None:
+            with contextlib.suppress(OSError):
+                pending.unlink(missing_ok=True)
 
 
 def get(path,default=None):
-    return json.loads(Path(path).read_text(encoding="utf-8-sig")) if Path(path).is_file() else default
+    try:
+        return json.loads(retry_io(Path(path).read_text,encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return default
 
 
 def event(path,**row):

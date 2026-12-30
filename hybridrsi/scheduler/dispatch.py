@@ -8,6 +8,7 @@ import time
 
 from ..store import Blocked, Exhausted, atomic, event, exclusive, get
 from ..controller.lifecycle import Hold, PENDING
+from ..controller.runtime import seconds
 
 ACTIVE={"queued","admitted","running","cancelling","cancel_requested"}
 
@@ -91,6 +92,47 @@ class Dispatch:
         if not in_flight(snap):
             self.lifecycle.acknowledge(expected=row["revision"])
 
+    def verify_recovery(self,state):
+        """Bind the one possible in-flight job to this exact immutable submission."""
+        active=[j for j in state["jobs"] if j["status"] in ACTIVE]
+        unfinished={a["reservation_id"] for a in state["attempts"] if a["ended_at"] is None}
+        if len(active)>1 or not unfinished.issubset({j["id"] for j in active}):
+            raise Blocked("ambiguous active lease")
+        jobs={job["task_key"]:job for job in state["jobs"]}
+        if len(jobs)!=len(state["jobs"]):
+            raise Blocked("ambiguous provider receipts")
+        matched=set()
+        for path in (self.home/"intents").glob("*.json"):
+            label=path.stem
+            if not re.fullmatch("[a-z0-9-]{1,72}",label):
+                continue  # provider request files and archived generations
+            prior=get(path)
+            key=self.prefix+label
+            generation=prior.get("generation",1)
+            sub=key if generation==1 else f"{key}-g{generation:02d}"
+            if prior.get("submission",key)!=sub or prior["request"]["key"]!=key:
+                raise Blocked("changed submission identity")
+            job=jobs.get(sub)
+            if job is None or prior.get("reservation",job["id"])!=job["id"]:
+                raise Blocked("unconfirmed submission; no automatic replacement")
+            if not prior.get("reservation"):
+                atomic(path,dict(prior,reservation=job["id"]))
+            matched.add(job["id"])
+        if active and active[0]["id"] not in matched:
+            raise Blocked("foreign active reservation")
+        return active[0]["id"] if active else None
+
+    def interval(self,job):
+        if job["status"]=="queued":
+            stage,default="queue",60
+        elif job["status"]!="running":
+            stage,default="transition",2
+        elif getattr(getattr(self,"progress",None),"active",lambda j:False)(job):
+            stage,default="measure",5
+        else:
+            stage,default="prepare",15
+        return stage,seconds(self.cfg,stage+"_interval",self.cfg.get("receipt_interval",default))
+
     def follow(self,rid):
         while True:
             b=self.snapshot()
@@ -110,7 +152,7 @@ class Dispatch:
                 self.lifecycle.journal.append("resource_state",dict(status=job["status"],
                     attempt=job.get("attempts"),reservation_id=rid),identity=event_id,
                     campaign=self.lifecycle.campaign,source="resource-provider")
-            if getattr(self,"progress",None):
+            if getattr(self,"progress",None) and job["status"] in ("running","done"):
                 self.progress.poll(job,b)
             if self.lifecycle and self.lifecycle.status()["stage"] in PENDING:
                 self.reconcile()
@@ -122,5 +164,18 @@ class Dispatch:
                 return job
             if b["remaining"]<=90 or (self.home/"stop").exists():
                 self.cancel(rid)
-            atomic(self.home/"heartbeat.json",dict(updated=time.time(),job=job,remaining=b["remaining"]))
-            time.sleep(self.cfg.get("receipt_interval",3))
+            phase,delay=self.interval(job)
+            if b["remaining"]<=90 or (self.home/"stop").exists():
+                time.sleep(1)
+                continue
+            delay=min(delay,max(.1,b["remaining"]-90))
+            pulse=getattr(self,"pulse",None)
+            if pulse:
+                pulse.update(job=job,remaining=b["remaining"],phase=phase,interval=delay,
+                             observed=b.get("updated_at",time.time()))
+                if self.lifecycle.status()["stage"] in PENDING:
+                    time.sleep(min(delay,2))
+                else:
+                    pulse.wait(delay)
+            else:
+                time.sleep(delay)

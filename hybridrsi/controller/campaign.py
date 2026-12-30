@@ -1,11 +1,13 @@
 """Single-writer trial loop. Projects supply source, build and execution adapters."""
 from pathlib import Path
+from contextlib import ExitStack
 import os
 import time
 from ..workspace.changes import identity
 from .epoch import Epoch
+from .runtime import Pulse, Runtime
 from .lifecycle import Lifecycle, Hold, PENDING, TERMINAL
-from ..store import atomic, get, event, exclusive, Blocked, Exhausted
+from ..store import atomic, get, event, exclusive, Blocked, Exhausted, contention
 from ..scheduler.dispatch import in_flight
 from ..history.measurement import reference_metrics, round_measurement
 from ..evaluation.paired import digest, decide, noise_bound
@@ -19,7 +21,10 @@ class CampaignLoop:
             self.lifecycle.guard()
 
     def execute(self, action):
-        with exclusive(self.home/"control.lock"):
+        with exclusive(self.home/"control.lock"), ExitStack() as stack:
+            if not hasattr(self,"runtime"):
+                self.runtime=Runtime(self.home)
+            self.state=self.runtime.load("state",self.state)
             initial="paused" if (self.home/"pause").exists() or self.state["stage"]=="paused" else "running"
             control=Lifecycle(self.home,self.config["campaign"],initial=initial)
             self.lifecycle=self.pool.lifecycle=control
@@ -27,6 +32,13 @@ class CampaignLoop:
                 raise Blocked("terminal campaign")
             try:
                 current=control.status()
+                self.pool.pulse=stack.enter_context(Pulse(self.runtime,control,self.config))
+                if action=="recover":
+                    if current["stage"]!="running":
+                        raise Hold("controller recovery superseded")
+                    self.resume_checks(recover=True)
+                    self.guard()
+                    self.emit("controller_recovered",dict(current=self.state.get("current"),verified=True))
                 if action=="resume":
                     if current["stage"]!="resuming":
                         raise Blocked("no accepted resume intent")
@@ -50,13 +62,22 @@ class CampaignLoop:
                 self.save("budget_stop",reason=str(exc))
                 control.finish("budget_stop")
             except Exception as exc:
+                if control.status()["stage"] in PENDING:
+                    raise
+                # A new worker can reconcile after a transient OS failure. Semantic
+                # mismatches, rejected contracts and ambiguous receipts stay blocked.
+                if (getattr(self,"supervised",False) and
+                        contention(exc)):
+                    raise
                 control.fail()
                 self.save("blocked",reason=str(exc)[:800])
                 raise
 
-    def resume_checks(self):
+    def resume_checks(self,*,recover=False):
         state=self.pool.snapshot()
-        if in_flight(state) or state["remaining"]<=0:
+        if recover or hasattr(self.pool,"verify_recovery"):
+            self.pool.verify_recovery(state)
+        if (not recover and in_flight(state)) or state["remaining"]<=0:
             raise Blocked("active lease or no budget")
         n=self.state["round"]+1
         d=self.home/"rounds"/f"{n:05d}"
@@ -71,11 +92,14 @@ class CampaignLoop:
     def save(self,stage,**values):
         if stage!="blocked":self.state.pop("reason",None)
         self.state.update(stage=stage,updated=time.time(),pid=os.getpid(),**values)
-        atomic(self.stage_file,self.state)
-        event(self.log,op=stage,round=self.state['round'],pid=os.getpid())
+        if not hasattr(self,"runtime"):
+            self.runtime=Runtime(self.home)
         self.summary()
+        if getattr(getattr(self,"pool",None),"pulse",None):
+            self.pool.pulse.update(stage=stage,current=self.state.get("current"),round=self.state["round"])
+        event(self.log,op=stage,round=self.state['round'],pid=os.getpid())
         if getattr(self,"lifecycle",None):
-            b=get(self.home/"budget.json",{})
+            b=self.runtime.load("budget",{})
             self.emit("run_state",dict(stage=stage,n_decided=self.state["round"],
                 reference=reference_metrics(self.state.get("reference")),
                 best_version=self.state.get("best",{}).get("pins",{}).get("."),
@@ -88,11 +112,11 @@ class CampaignLoop:
                                   identity=kind+":"+digest([number,data,self.state["updated"]]))
 
     def summary(self):
-        b=get(self.home/'budget.json',{})
+        b=self.runtime.load("budget",{})
         doc=dict(stage=self.state["stage"],round=self.state["round"],best=self.state.get("best"),
                  remaining=b.get("remaining"),last=self.state.get("last"),checkpoint=self.state.get("c0"),
                  strategy=self.state.get("strategy"),current=self.state.get("current"))
-        atomic(self.home/"status.json",doc)
+        self.runtime.commit(state=self.state,status=doc)
 
     def step(self):
         n=self.state['round']+1
@@ -161,7 +185,7 @@ class CampaignLoop:
 
         patch=candidate.get("patch",{})
         changed=[x["file"] for x in patch.get("edits",[])]
-        jobs=get(self.home/"budget.json",{})
+        jobs=self.runtime.load("budget",{})
         used=[a for a in jobs.get("attempts",[]) if a["task_key"].startswith(self.pool.prefix)
               and f"-e{n:05d}" in a["task_key"]] if hasattr(self,"pool") else []
         self.emit("experiment_summary",dict(**measurement,files=changed,attempt_count=len(used),
@@ -177,7 +201,10 @@ class CampaignLoop:
             self.guard()
 
             remaining=self.pool.snapshot()["remaining"]
-            if self.state.get("predicted_goal") or remaining<=self.reserve+60*self.config.get("screen_minutes",55):
+            n=self.state["round"]+1
+            # Always recover the outstanding round before considering a new final lease.
+            started=hasattr(self,"home") and any((self.home/"intents").glob(f"*-e{n:05d}.json"))
+            if not started and (self.state.get("predicted_goal") or remaining<=self.reserve+60*self.config.get("screen_minutes",55)):
                 if self.state.get("final_head")!=self.state["best"]["pins"]["."] and self.final():return
                 if self.pool.snapshot()["remaining"]<=self.reserve+60*self.config.get("screen_minutes",55):
                     self.save("budget_stop");return
